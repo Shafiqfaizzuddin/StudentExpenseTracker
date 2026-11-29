@@ -1,0 +1,145 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(category) {
+      return category in ['Food', 'Transport', 'Study', 'Shopping', 'Other'];
+    }
+
+    function isValidPaymentMethod(method) {
+      return method in ['Cash', 'Card', 'DuitNow', 'Other', 'Unknown'];
+    }
+
+    function isValidLineItem(item) {
+      return item is map
+        && item.keys().hasAll(['description', 'quantity', 'unitPriceSen'])
+        && item.keys().hasOnly(['description', 'quantity', 'unitPriceSen'])
+        && item.description is string
+        && item.description.size() >= 1
+        && item.description.size() <= 120
+        && (item.quantity is int || item.quantity is float)
+        && item.quantity > 0
+        && item.quantity <= 10000
+        && item.unitPriceSen is int
+        && item.unitPriceSen >= 0
+        && item.unitPriceSen <= 100000000;
+    }
+
+    function isValidExpense(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'merchant',
+          'description',
+          'transactionDate',
+          'category',
+          'paymentMethod',
+          'totalPaidSen',
+          'personalAmountSen',
+          'isSplit',
+          'lineItems',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'merchant',
+          'description',
+          'transactionDate',
+          'category',
+          'paymentMethod',
+          'totalPaidSen',
+          'personalAmountSen',
+          'isSplit',
+          'lineItems',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.merchant is string
+        && data.merchant.size() <= 120
+        && data.description is string
+        && data.description.size() <= 240
+        && (data.merchant.size() > 0 || data.description.size() > 0)
+        && data.transactionDate is string
+        && data.transactionDate.size() == 10
+        && data.transactionDate.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && isValidCategory(data.category)
+        && isValidPaymentMethod(data.paymentMethod)
+        && data.totalPaidSen is int
+        && data.totalPaidSen > 0
+        && data.totalPaidSen <= 100000000
+        && data.personalAmountSen is int
+        && data.personalAmountSen > 0
+        && data.personalAmountSen <= data.totalPaidSen
+        && data.isSplit is bool
+        && data.lineItems is list
+        && data.lineItems.size() <= 50
+        && (data.lineItems.size() == 0 || isValidLineItem(data.lineItems[0]))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow get: if isOwner(userId) && isValidId(expenseId);
+      allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+      allow create: if isOwner(userId)
+        && isValidId(expenseId)
+        && isValidExpense(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(expenseId)
+        && isValidExpense(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'merchant',
+          'description',
+          'transactionDate',
+          'category',
+          'paymentMethod',
+          'totalPaidSen',
+          'personalAmountSen',
+          'isSplit',
+          'lineItems',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(expenseId);
+    }
+  }
+}

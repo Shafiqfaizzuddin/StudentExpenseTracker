@@ -1,0 +1,8 @@
+{
+  "name": "Student Expense Tracker",
+  "description": "Track personal and shared student spending in MYR with daily, weekly, and monthly insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

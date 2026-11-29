@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "Expense": {
+      "title": "Expense",
+      "description": "A personal or shared expense recorded by a Malaysian university student, storing monetary amounts in integer sen and calendar dates in YYYY-MM-DD (Asia/Kuala_Lumpur).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning student.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "merchant": {
+          "type": "string",
+          "description": "Merchant or recipient name (at least one of merchant or description must be non-empty).",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Description or purpose of the expense (at least one of merchant or description must be non-empty).",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "transactionDate": {
+          "type": "string",
+          "description": "Calendar transaction date in YYYY-MM-DD format (Asia/Kuala_Lumpur).",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Expense category.",
+          "enum": ["Food", "Transport", "Study", "Shopping", "Other"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment method used (defaults to Unknown if unspecified).",
+          "enum": ["Cash", "Card", "DuitNow", "Other", "Unknown"]
+        },
+        "totalPaidSen": {
+          "type": "integer",
+          "description": "Total amount paid on the receipt or manual entry in integer sen (100 sen = RM 1.00). Must be positive."
+        },
+        "personalAmountSen": {
+          "type": "integer",
+          "description": "The student's own share in integer sen. Equals totalPaidSen for unsplit expenses."
+        },
+        "isSplit": {
+          "type": "boolean",
+          "description": "Whether this expense was split among a group."
+        },
+        "lineItems": {
+          "type": "array",
+          "description": "Optional list of up to 50 line items, each containing description, quantity, and unitPriceSen."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the expense was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the expense was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "merchant",
+        "description",
+        "transactionDate",
+        "category",
+        "paymentMethod",
+        "totalPaidSen",
+        "personalAmountSen",
+        "isSplit",
+        "lineItems",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/Expense"
+      },
+      "description": "Personal expense records owned strictly by the signed-in student {userId}."
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "projectId": "sisacare-ai-demo",
+  "appId": "1:475135321059:web:7829b6a104f1904678b6d6",
+  "apiKey": "AIzaSyDD7zGCDHQiqtxJgBCsWlZnTZmtXNTx7Hg",
+  "authDomain": "sisacare-ai-demo.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-00018c8f-b023-4e43-a76c-a08733615f8b",
+  "storageBucket": "sisacare-ai-demo.firebasestorage.app",
+  "messagingSenderId": "475135321059",
+  "measurementId": "",
+  "oAuthClientId": "475135321059-skl0kdco8ld24ielhelumpl08i1r46kc.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}
