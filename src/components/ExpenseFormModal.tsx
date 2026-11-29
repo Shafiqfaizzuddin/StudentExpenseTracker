@@ -10,36 +10,76 @@ import {
   type NormalizedExpensePayload,
 } from '../types/expense';
 import { getMalaysiaToday } from '../utils/dates';
-import { validateExpenseForm } from '../utils/expenses';
+import { estimatePersonalShareSen, parseSplitCount, validateExpenseForm } from '../utils/expenses';
 import { formatSenToInputValue, formatSenToMYR, parseRinggitToSen } from '../utils/money';
+import type { ReceiptDraft } from '../types/receipt';
 
 interface ExpenseFormModalProps {
   isOpen: boolean;
   expenseToEdit: ExpenseRecord | null;
+  receiptDraft?: ReceiptDraft | null;
+  receiptImageUrl?: string | null;
+  scanModel?: string | null;
   onClose: () => void;
   onSubmit: (payload: NormalizedExpensePayload, existingId?: string) => Promise<void>;
 }
 
-function buildInitialValues(expense: ExpenseRecord | null): ExpenseFormValues {
+function buildInitialValues(expense: ExpenseRecord | null, draft?: ReceiptDraft | null): ExpenseFormValues {
+  if (draft && !expense) {
+    return {
+      sourceKind: draft.kind,
+      merchant: draft.merchant ?? '',
+      transactionDate: draft.transactionDate ?? '',
+      description: '',
+      category: '',
+      paymentMethod: draft.paymentMethod ?? 'Unknown',
+      totalPaidRm: draft.finalTotalMyr ?? '',
+      isSplit: false,
+      splitCount: '',
+      personalAmountRm: '',
+      shareMode: 'estimate',
+      shareConfirmed: false,
+      shareNeedsReview: false,
+      lineItems: draft.lineItems.map((item) => ({
+        description: item.description,
+        quantity: item.quantity === null ? '' : String(item.quantity),
+        unitPriceRm: item.unitPriceMyr ?? '',
+      })),
+    };
+  }
   if (!expense) {
     return {
+      sourceKind: 'manual',
       merchant: '',
       transactionDate: getMalaysiaToday(),
       description: '',
       category: 'Food',
       paymentMethod: 'Unknown',
       totalPaidRm: '',
+      isSplit: false,
+      splitCount: '',
+      personalAmountRm: '',
+      shareMode: 'estimate',
+      shareConfirmed: false,
+      shareNeedsReview: false,
       lineItems: [],
     };
   }
 
   return {
+    sourceKind: 'manual',
     merchant: expense.merchant,
     transactionDate: expense.transactionDate,
     description: expense.description,
     category: expense.category,
     paymentMethod: expense.paymentMethod || 'Unknown',
     totalPaidRm: formatSenToInputValue(expense.totalPaidSen),
+    isSplit: expense.isSplit,
+    splitCount: expense.splitCount ? String(expense.splitCount) : '',
+    personalAmountRm: formatSenToInputValue(expense.personalAmountSen),
+    shareMode: 'manual',
+    shareConfirmed: expense.isSplit,
+    shareNeedsReview: false,
     lineItems: expense.lineItems.map((item) => ({
       description: item.description,
       quantity: String(item.quantity),
@@ -51,27 +91,34 @@ function buildInitialValues(expense: ExpenseRecord | null): ExpenseFormValues {
 export function ExpenseFormModal({
   isOpen,
   expenseToEdit,
+  receiptDraft,
+  receiptImageUrl,
+  scanModel,
   onClose,
   onSubmit,
 }: ExpenseFormModalProps) {
   const [values, setValues] = useState<ExpenseFormValues>(() =>
-    buildInitialValues(expenseToEdit)
+    buildInitialValues(expenseToEdit, receiptDraft)
   );
   const [errors, setErrors] = useState<ExpenseValidationErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [draftConfirmed, setDraftConfirmed] = useState(false);
+  const [outgoingConfirmed, setOutgoingConfirmed] = useState(false);
   const [showLineItems, setShowLineItems] = useState(
-    Boolean(expenseToEdit && expenseToEdit.lineItems.length > 0)
+    Boolean((expenseToEdit && expenseToEdit.lineItems.length > 0) || receiptDraft?.lineItems.length)
   );
 
   useEffect(() => {
     if (isOpen) {
-      setValues(buildInitialValues(expenseToEdit));
+      setValues(buildInitialValues(expenseToEdit, receiptDraft));
       setErrors({});
       setSaveError(null);
-      setShowLineItems(Boolean(expenseToEdit && expenseToEdit.lineItems.length > 0));
+      setDraftConfirmed(false);
+      setOutgoingConfirmed(false);
+      setShowLineItems(Boolean((expenseToEdit && expenseToEdit.lineItems.length > 0) || receiptDraft?.lineItems.length));
     }
-  }, [isOpen, expenseToEdit]);
+  }, [isOpen, expenseToEdit, receiptDraft]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -89,6 +136,10 @@ export function ExpenseFormModal({
   }
 
   const isEditing = Boolean(expenseToEdit);
+  const receiptTotalSen = parseRinggitToSen(values.totalPaidRm);
+  const myShareSen = values.isSplit
+    ? parseRinggitToSen(values.personalAmountRm)
+    : receiptTotalSen;
 
   const handleAddLineItem = () => {
     setShowLineItems(true);
@@ -134,19 +185,57 @@ export function ExpenseFormModal({
 
   const lineItemsSumSen = computeLineItemsSumSen();
 
+  const changeReceiptTotal = (totalPaidRm: string) => {
+    setValues((prev) => {
+      if (!prev.isSplit) return { ...prev, totalPaidRm };
+      if (prev.shareMode === 'manual') {
+        return { ...prev, totalPaidRm, shareConfirmed: false, shareNeedsReview: true };
+      }
+      const estimate = estimatePersonalShareSen(totalPaidRm, prev.splitCount);
+      return {
+        ...prev,
+        totalPaidRm,
+        personalAmountRm: estimate === null ? '' : formatSenToInputValue(estimate),
+        shareConfirmed: false,
+      };
+    });
+    setErrors((prev) => ({ ...prev, totalPaidRm: undefined, personalAmountRm: undefined, shareConfirmed: undefined }));
+  };
+
+  const changeSplitCount = (splitCount: string) => {
+    setValues((prev) => {
+      if (prev.shareMode === 'manual') {
+        return { ...prev, splitCount, shareConfirmed: false, shareNeedsReview: true };
+      }
+      const estimate = estimatePersonalShareSen(prev.totalPaidRm, splitCount);
+      return {
+        ...prev,
+        splitCount,
+        personalAmountRm: estimate === null ? '' : formatSenToInputValue(estimate),
+        shareConfirmed: false,
+      };
+    });
+    setErrors((prev) => ({ ...prev, splitCount: undefined, personalAmountRm: undefined, shareConfirmed: undefined }));
+  };
+
   const handleApplyLineItemsTotal = () => {
     if (lineItemsSumSen > 0) {
-      setValues((prev) => ({
-        ...prev,
-        totalPaidRm: formatSenToInputValue(lineItemsSumSen),
-      }));
-      setErrors((prev) => ({ ...prev, totalPaidRm: undefined }));
+      changeReceiptTotal(formatSenToInputValue(lineItemsSumSen));
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSaveError(null);
+
+    if (receiptImageUrl && !draftConfirmed) {
+      setSaveError('Review the receipt details and confirm them before saving.');
+      return;
+    }
+    if (values.sourceKind === 'transfer' && !outgoingConfirmed) {
+      setSaveError('Confirm that this transfer was your outgoing expense before saving.');
+      return;
+    }
 
     const validation = validateExpenseForm(values);
     if (!validation.ok) {
@@ -184,7 +273,7 @@ export function ExpenseFormModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="expense-form-title"
-        className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl max-h-[92vh] flex flex-col overflow-hidden"
+        className={`w-full ${receiptImageUrl ? 'lg:max-w-5xl' : 'sm:max-w-lg'} bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl max-h-[92vh] flex flex-col overflow-hidden`}
       >
         <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
           <div>
@@ -206,8 +295,24 @@ export function ExpenseFormModal({
           </button>
         </div>
 
+        <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-hidden">
+        {receiptImageUrl && (
+          <aside className="lg:w-2/5 shrink-0 max-h-48 lg:max-h-none lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-100 p-3">
+            <img src={receiptImageUrl} alt="Receipt being reviewed" className="w-full h-full lg:h-auto object-contain" />
+          </aside>
+        )}
         <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0">
           <div className="px-5 sm:px-6 py-5 space-y-4 overflow-y-auto flex-1">
+            {(receiptImageUrl || values.sourceKind === 'transfer') && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                <p className="font-semibold">{values.sourceKind === 'transfer' ? 'Check this outgoing transfer' : 'Check the receipt details before saving'}</p>
+                {scanModel && <p>Scanned with {scanModel}. The image stays on this screen only.</p>}
+                {receiptDraft?.reviewFields.length ? <p>Review: {receiptDraft.reviewFields.join(', ')}.</p> : null}
+                <p>{values.sourceKind === 'transfer'
+                  ? 'Enter what the payment was for and select a category. Do not enter account numbers or transfer references. If RM 12.00 was already your own share, leave Split this receipt off.'
+                  : 'Confirm the printed final total separately from line items; taxes and discounts may differ.'}</p>
+              </div>
+            )}
             {saveError && (
               <div
                 role="alert"
@@ -224,7 +329,7 @@ export function ExpenseFormModal({
                   htmlFor="expense-total-rm"
                   className="block text-xs font-semibold text-slate-700 mb-1.5"
                 >
-                  Total paid (MYR) *
+                  Receipt total (MYR) *
                 </label>
                 <div className="relative">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-mono font-semibold text-slate-500 pointer-events-none">
@@ -236,12 +341,7 @@ export function ExpenseFormModal({
                     inputMode="decimal"
                     placeholder="8.50"
                     value={values.totalPaidRm}
-                    onChange={(e) => {
-                      setValues((prev) => ({ ...prev, totalPaidRm: e.target.value }));
-                      if (errors.totalPaidRm) {
-                        setErrors((prev) => ({ ...prev, totalPaidRm: undefined }));
-                      }
-                    }}
+                    onChange={(e) => changeReceiptTotal(e.target.value)}
                     className="w-full min-h-[44px] pl-11 pr-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
                   />
                 </div>
@@ -275,12 +375,114 @@ export function ExpenseFormModal({
               </div>
             </div>
 
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <label htmlFor="expense-is-split" className="flex items-center gap-3 text-sm font-semibold text-slate-900 cursor-pointer">
+                <input
+                  id="expense-is-split"
+                  type="checkbox"
+                  checked={values.isSplit}
+                  onChange={(e) => {
+                    const isSplit = e.target.checked;
+                    setValues((prev) => {
+                      const estimate = estimatePersonalShareSen(prev.totalPaidRm, prev.splitCount);
+                      return {
+                        ...prev,
+                        isSplit,
+                        personalAmountRm: isSplit && prev.shareMode === 'estimate'
+                          ? estimate === null ? '' : formatSenToInputValue(estimate)
+                          : prev.personalAmountRm,
+                        shareConfirmed: false,
+                      };
+                    });
+                    setErrors((prev) => ({ ...prev, splitCount: undefined, personalAmountRm: undefined, shareConfirmed: undefined }));
+                  }}
+                  className="h-4 w-4 accent-teal-700"
+                />
+                Split this receipt
+              </label>
+              {values.isSplit && (
+                <div className="space-y-3 pl-7">
+                  <p className="text-xs text-slate-600">
+                    Record your own share, whether you paid a friend or covered the group bill.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="expense-split-count" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        People sharing, including you *
+                      </label>
+                      <input
+                        id="expense-split-count"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="4"
+                        value={values.splitCount}
+                        onChange={(e) => changeSplitCount(e.target.value)}
+                        aria-invalid={Boolean(errors.splitCount)}
+                        className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
+                      />
+                      {errors.splitCount && <p className="mt-1 text-xs text-rose-700">{errors.splitCount}</p>}
+                    </div>
+                    <div>
+                      <label htmlFor="expense-my-share" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        My share (MYR) *
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-mono font-semibold text-slate-500 pointer-events-none">RM</span>
+                        <input
+                          id="expense-my-share"
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="12.00"
+                          value={values.personalAmountRm}
+                          onChange={(e) => {
+                            setValues((prev) => ({ ...prev, personalAmountRm: e.target.value, shareMode: 'manual', shareConfirmed: false }));
+                            setErrors((prev) => ({ ...prev, personalAmountRm: undefined, shareConfirmed: undefined }));
+                          }}
+                          aria-invalid={Boolean(errors.personalAmountRm)}
+                          className="w-full min-h-[44px] pl-11 pr-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
+                        />
+                      </div>
+                      {errors.personalAmountRm && <p className="mt-1 text-xs text-rose-700">{errors.personalAmountRm}</p>}
+                    </div>
+                  </div>
+                  {!values.shareConfirmed && (
+                    <p className="text-xs text-amber-800" role="status">
+                      {values.shareNeedsReview
+                        ? 'The receipt total or number of people changed. Your edited share was kept. Review it before saving.'
+                        : values.shareMode === 'estimate'
+                          ? 'Estimated equal share, rounded to the nearest sen. Confirm it or edit for an uneven split.'
+                          : 'Review your edited share before saving.'}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const totalSen = parseRinggitToSen(values.totalPaidRm);
+                      const shareSen = parseRinggitToSen(values.personalAmountRm);
+                      if (parseSplitCount(values.splitCount) === null || totalSen === null || totalSen <= 0 ||
+                          shareSen === null || shareSen <= 0 || shareSen > totalSen) {
+                        const result = validateExpenseForm(values);
+                        if (!result.ok) setErrors(result.errors);
+                        return;
+                      }
+                      setValues((prev) => ({ ...prev, shareConfirmed: true, shareNeedsReview: false }));
+                      setErrors((prev) => ({ ...prev, shareConfirmed: undefined, personalAmountRm: undefined }));
+                    }}
+                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-teal-700 text-xs font-semibold text-teal-800 hover:bg-teal-50 cursor-pointer"
+                  >
+                    {values.shareConfirmed ? 'Share confirmed' : 'Confirm my share'}
+                  </button>
+                  {errors.shareConfirmed && <p className="text-xs text-rose-700">{errors.shareConfirmed}</p>}
+                </div>
+              )}
+            </div>
+
             <div>
               <label
                 htmlFor="expense-merchant"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Merchant or recipient
+                  {values.sourceKind === 'transfer' ? 'Recipient *' : 'Merchant or recipient'}
               </label>
               <input
                 id="expense-merchant"
@@ -293,9 +495,11 @@ export function ExpenseFormModal({
                   if (errors.merchantOrDescription) {
                     setErrors((prev) => ({ ...prev, merchantOrDescription: undefined }));
                   }
+                    if (errors.merchant) setErrors((prev) => ({ ...prev, merchant: undefined }));
                 }}
                 className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
               />
+              {errors.merchant && <p className="mt-1 text-xs text-rose-700">{errors.merchant}</p>}
             </div>
 
             <div>
@@ -303,22 +507,24 @@ export function ExpenseFormModal({
                 htmlFor="expense-description"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Description or purpose
+                {values.sourceKind === 'transfer' ? 'What was this payment for? *' : 'Description or purpose'}
               </label>
               <input
                 id="expense-description"
                 type="text"
                 maxLength={240}
-                placeholder="e.g. Nasi lemak & teh tarik"
+                placeholder={values.sourceKind === 'transfer' ? 'e.g. Dinner split with friends' : 'e.g. Nasi lemak & teh tarik'}
                 value={values.description}
                 onChange={(e) => {
                   setValues((prev) => ({ ...prev, description: e.target.value }));
                   if (errors.merchantOrDescription) {
                     setErrors((prev) => ({ ...prev, merchantOrDescription: undefined }));
                   }
+                  if (errors.description) setErrors((prev) => ({ ...prev, description: undefined }));
                 }}
                 className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
               />
+              {errors.description && <p className="mt-1 text-xs text-rose-700">{errors.description}</p>}
               {errors.merchantOrDescription && (
                 <p className="mt-1 text-xs text-rose-700">
                   {errors.merchantOrDescription}
@@ -390,7 +596,7 @@ export function ExpenseFormModal({
               </select>
             </div>
 
-            <div className="pt-2 border-t border-slate-100">
+            {values.sourceKind !== 'transfer' && <div className="pt-2 border-t border-slate-100">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -512,27 +718,66 @@ export function ExpenseFormModal({
                   </button>
                 </div>
               )}
-            </div>
+            </div>}
           </div>
 
-          <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {saving ? 'Saving...' : isEditing ? 'Save changes' : 'Save expense'}
-            </button>
+          <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/70 space-y-3 shrink-0">
+            {values.sourceKind === 'transfer' && (
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={outgoingConfirmed} onChange={(event) => {
+                  setOutgoingConfirmed(event.target.checked);
+                  setSaveError(null);
+                }} className="h-4 w-4 accent-teal-700" />
+                I confirm this transfer was my outgoing expense
+              </label>
+            )}
+            {receiptImageUrl && (
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={draftConfirmed} onChange={(event) => {
+                  setDraftConfirmed(event.target.checked);
+                  setSaveError(null);
+                }} className="h-4 w-4 accent-teal-700" />
+                I checked these expense details against the {values.sourceKind === 'transfer' ? 'transfer slip' : 'receipt'}
+              </label>
+            )}
+            <div className="grid grid-cols-2 gap-3 text-xs" aria-live="polite">
+              <div>
+                <p className="text-slate-500">Receipt total</p>
+                <p className="font-semibold font-mono tabular-nums text-slate-900">
+                  {receiptTotalSen === null ? '—' : formatSenToMYR(receiptTotalSen)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">
+                  My share {values.isSplit && !values.shareConfirmed
+                    ? values.shareMode === 'estimate' ? '(estimate)' : '(review needed)'
+                    : ''}
+                </p>
+                <p className="font-semibold font-mono tabular-nums text-teal-800">
+                  {myShareSen === null ? '—' : formatSenToMYR(myShareSen)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={saving}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {saving ? 'Saving...' : isEditing ? 'Save changes' : 'Save expense'}
+              </button>
+            </div>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, ScanLine } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
   formatFriendlySaveError,
@@ -16,6 +16,7 @@ import type {
   ExpenseRecord,
   NormalizedExpensePayload,
 } from '../types/expense';
+import type { ReceiptDraft } from '../types/receipt';
 import { getMalaysiaPeriodRange, getMalaysiaToday } from '../utils/dates';
 import {
   filterExpensesByPeriod,
@@ -26,6 +27,7 @@ import { formatSenToMYR } from '../utils/money';
 import { CategoryBreakdown } from './CategoryBreakdown';
 import { ExpenseFormModal } from './ExpenseFormModal';
 import { ExpenseList } from './ExpenseList';
+import { ReceiptScannerModal } from './ReceiptScannerModal';
 import { TopBar } from './TopBar';
 
 interface DashboardProps {
@@ -49,6 +51,17 @@ export function Dashboard({ user, onSignOut, signingOut }: DashboardProps) {
 
   const [formOpen, setFormOpen] = useState(false);
   const [expenseToEdit, setExpenseToEdit] = useState<ExpenseRecord | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [receiptDraft, setReceiptDraft] = useState<ReceiptDraft | null>(null);
+  const [receiptImageUrl, setReceiptImageUrl] = useState<string | null>(null);
+  const [scanModel, setScanModel] = useState<string | null>(null);
+
+  const clearReceiptReview = () => {
+    if (receiptImageUrl) URL.revokeObjectURL(receiptImageUrl);
+    setReceiptImageUrl(null);
+    setReceiptDraft(null);
+    setScanModel(null);
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -95,12 +108,24 @@ export function Dashboard({ user, onSignOut, signingOut }: DashboardProps) {
   );
 
   const handleOpenAdd = () => {
+    clearReceiptReview();
     setExpenseToEdit(null);
     setFormOpen(true);
   };
 
   const handleOpenEdit = (expense: ExpenseRecord) => {
+    clearReceiptReview();
     setExpenseToEdit(expense);
+    setFormOpen(true);
+  };
+
+  const openReceiptReview = (draft: ReceiptDraft | null, file: File | null, model: string | null) => {
+    clearReceiptReview();
+    setReceiptDraft(draft);
+    setReceiptImageUrl(file ? URL.createObjectURL(file) : null);
+    setScanModel(model);
+    setExpenseToEdit(null);
+    setScannerOpen(false);
     setFormOpen(true);
   };
 
@@ -195,14 +220,21 @@ export function Dashboard({ user, onSignOut, signingOut }: DashboardProps) {
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={handleOpenAdd}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Add expense</span>
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setScannerOpen(true)}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl border border-teal-700 bg-white text-teal-800 text-sm font-semibold hover:bg-teal-50 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer">
+                  <ScanLine className="w-4 h-4" aria-hidden="true" />
+                  <span>Scan receipt or slip</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenAdd}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold hover:bg-teal-800 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Add expense</span>
+                </button>
+              </div>
             </section>
 
             <ExpenseList
@@ -238,9 +270,21 @@ export function Dashboard({ user, onSignOut, signingOut }: DashboardProps) {
       <ExpenseFormModal
         isOpen={formOpen}
         expenseToEdit={expenseToEdit}
-        onClose={() => setFormOpen(false)}
+        receiptDraft={receiptDraft}
+        receiptImageUrl={receiptImageUrl}
+        scanModel={scanModel}
+        onClose={() => { setFormOpen(false); clearReceiptReview(); }}
         onSubmit={handleSaveExpense}
       />
+      {scannerOpen && <ReceiptScannerModal
+        onClose={() => setScannerOpen(false)}
+        onUseDraft={(draft, file, model) => openReceiptReview(draft, file, model)}
+        onManualEntry={(file, kind) => openReceiptReview(kind === 'transfer' ? {
+          kind: 'transfer', merchant: null, transactionDate: null, finalTotalMyr: null,
+          paymentMethod: null, lineItems: [],
+          reviewFields: ['Recipient', 'Transaction date', 'Amount', 'Payment method', 'Purpose'],
+        } : null, file, null)}
+      />}
     </div>
   );
 }

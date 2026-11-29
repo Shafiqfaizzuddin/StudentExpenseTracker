@@ -2,14 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   filterExpensesByPeriod,
+  estimatePersonalShareSen,
   sortExpensesNewestFirst,
   summarizeExpenses,
   validateExpenseForm,
 } from './expenses';
 import type { ExpenseRecord } from '../types/expense';
 
+const unsplitFields = {
+  sourceKind: 'manual',
+  isSplit: false,
+  splitCount: '',
+  personalAmountRm: '',
+  shareMode: 'estimate',
+  shareConfirmed: false,
+  shareNeedsReview: false,
+} as const;
+
 test('validateExpenseForm validates an RM 8.50 Food entry and defaults unspecified payment method to Unknown', () => {
   const result = validateExpenseForm({
+    ...unsplitFields,
     merchant: 'Mamak Corner',
     transactionDate: '2026-11-29',
     description: 'Nasi lemak & teh tarik',
@@ -32,6 +44,7 @@ test('validateExpenseForm validates an RM 8.50 Food entry and defaults unspecifi
 
 test('validateExpenseForm allows description without merchant and vice versa, but rejects when both are empty', () => {
   const onlyDesc = validateExpenseForm({
+    ...unsplitFields,
     merchant: '',
     transactionDate: '2026-11-29',
     description: 'RapidKL bus',
@@ -43,6 +56,7 @@ test('validateExpenseForm allows description without merchant and vice versa, bu
   assert.equal(onlyDesc.ok, true);
 
   const neither = validateExpenseForm({
+    ...unsplitFields,
     merchant: '   ',
     transactionDate: '2026-11-29',
     description: '  ',
@@ -59,6 +73,7 @@ test('validateExpenseForm allows description without merchant and vice versa, bu
 
 test('validateExpenseForm rejects non-positive total and invalid date', () => {
   const bad = validateExpenseForm({
+    ...unsplitFields,
     merchant: 'Kantin',
     transactionDate: '2026-02-30',
     description: '',
@@ -76,6 +91,7 @@ test('validateExpenseForm rejects non-positive total and invalid date', () => {
 
 test('validateExpenseForm parses optional line items and ignores blank rows', () => {
   const result = validateExpenseForm({
+    ...unsplitFields,
     merchant: 'KK Mart',
     transactionDate: '2026-11-29',
     description: 'Snacks & drink',
@@ -96,6 +112,102 @@ test('validateExpenseForm parses optional line items and ignores blank rows', ()
       unitPriceSen: 250,
     });
   }
+});
+
+test('split receipt estimates RM 12.00 from RM 48.00 and counts only the confirmed share', () => {
+  const estimate = estimatePersonalShareSen('48.00', '4');
+  assert.equal(estimate, 1200);
+  const form = {
+    ...unsplitFields,
+    merchant: 'Group lunch',
+    transactionDate: '2026-11-29',
+    description: '',
+    category: 'Food' as const,
+    paymentMethod: 'DuitNow' as const,
+    totalPaidRm: '48.00',
+    lineItems: [],
+    isSplit: true,
+    splitCount: '4',
+    personalAmountRm: '12.00',
+    shareConfirmed: true,
+  };
+  const result = validateExpenseForm(form);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.data.totalPaidSen, 4800);
+  assert.equal(result.data.personalAmountSen, 1200);
+  assert.equal(result.data.splitCount, 4);
+  const record: ExpenseRecord = {
+    ...result.data, id: 'split', uid: 'u1', createdAtMs: 1, updatedAtMs: 1,
+  };
+  const weekly = summarizeExpenses(filterExpensesByPeriod([record], 'week', '2026-11-29'));
+  assert.equal(weekly.totalPersonalSen, 1200);
+  assert.equal(weekly.byCategory.find((item) => item.category === 'Food')?.totalSen, 1200);
+
+  const overridden = validateExpenseForm({ ...form, personalAmountRm: '15.00', shareMode: 'manual' });
+  assert.equal(overridden.ok, true);
+  if (overridden.ok) {
+    const manualRecord: ExpenseRecord = { ...record, ...overridden.data };
+    assert.equal(summarizeExpenses([manualRecord]).totalPersonalSen, 1500);
+    assert.equal(overridden.data.personalAmountSen, 1500);
+  }
+
+  const unsplit = validateExpenseForm({ ...form, isSplit: false, shareConfirmed: false });
+  assert.equal(unsplit.ok, true);
+  if (unsplit.ok) {
+    assert.equal(unsplit.data.personalAmountSen, 4800);
+    assert.equal(unsplit.data.splitCount, undefined);
+  }
+});
+
+test('split receipt rejects invalid count, share, and unconfirmed review', () => {
+  const base = {
+    ...unsplitFields,
+    merchant: 'Group lunch', transactionDate: '2026-11-29', description: '',
+    category: 'Food' as const, paymentMethod: 'Cash' as const,
+    totalPaidRm: '48.00', lineItems: [], isSplit: true,
+    splitCount: '4', personalAmountRm: '12.00', shareConfirmed: true,
+  };
+  for (const splitCount of ['', '1', '2.5', '-2', 'abc']) {
+    const result = validateExpenseForm({ ...base, splitCount });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.ok(result.errors.splitCount);
+  }
+  for (const personalAmountRm of ['', '0', '48.01', 'abc', '12.001']) {
+    const result = validateExpenseForm({ ...base, personalAmountRm });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.ok(result.errors.personalAmountRm);
+  }
+  const staleOverride = validateExpenseForm({ ...base, personalAmountRm: '15.00', shareMode: 'manual', shareConfirmed: false, shareNeedsReview: true });
+  assert.equal(staleOverride.ok, false);
+  if (!staleOverride.ok) assert.ok(staleOverride.errors.shareConfirmed);
+  assert.equal(estimatePersonalShareSen('0.01', '4'), 0);
+  assert.equal(estimatePersonalShareSen('10.00', '3'), 333);
+});
+
+test('transfer expense requires purpose and saves RM 12.00 as the personal amount', () => {
+  const base = {
+    ...unsplitFields,
+    sourceKind: 'transfer' as const,
+    merchant: 'Aina Example', transactionDate: '2026-11-29', description: '',
+    category: 'Food' as const, paymentMethod: 'DuitNow' as const,
+    totalPaidRm: '12.00', lineItems: [],
+  };
+  const missingPurpose = validateExpenseForm(base);
+  assert.equal(missingPurpose.ok, false);
+  if (!missingPurpose.ok) assert.ok(missingPurpose.errors.description);
+  const confirmed = validateExpenseForm({ ...base, description: 'Dinner split with friends' });
+  assert.equal(confirmed.ok, true);
+  if (confirmed.ok) {
+    assert.equal(confirmed.data.totalPaidSen, 1200);
+    assert.equal(confirmed.data.personalAmountSen, 1200);
+    assert.equal(confirmed.data.category, 'Food');
+    assert.equal(confirmed.data.paymentMethod, 'DuitNow');
+    assert.deepEqual(confirmed.data.lineItems, []);
+  }
+  const identifier = validateExpenseForm({ ...base, description: 'Dinner ref ABC123456' });
+  assert.equal(identifier.ok, false);
+  if (!identifier.ok) assert.ok(identifier.errors.description);
 });
 
 test('summarizeExpenses sums personalAmountSen and calculates category breakdown', () => {

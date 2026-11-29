@@ -52,6 +52,11 @@
           "type": "boolean",
           "description": "Whether this expense was split among a group."
         },
+        "splitCount": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "Number of people sharing the receipt, including the student. Required when isSplit is true and absent otherwise."
+        },
         "lineItems": {
           "type": "array",
           "description": "Optional list of up to 50 line items, each containing description, quantity, and unitPriceSen."

@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. **Strict Owner Isolation**: Expenses under `users/{userId}/expenses/{expenseId}` can only be read, created, updated, or deleted when `request.auth != null`, `request.auth.token.email_verified == true`, and `request.auth.uid == userId`.
 2. **Identity Binding**: Every expense document must store `uid == request.auth.uid` matching the path `{userId}`, and `uid` is immutable after creation.
-3. **Monetary Integrity**: `totalPaidSen` and `personalAmountSen` must be positive integers (`> 0`, `<= 100000000`), and `personalAmountSen <= totalPaidSen`.
+3. **Monetary Integrity**: `totalPaidSen` and `personalAmountSen` must be positive integers (`> 0`, `<= 100000000`), and `personalAmountSen <= totalPaidSen`. An unsplit record stores the full total as the personal amount. A split record stores an integer `splitCount >= 2`; the student's confirmed share can differ from an equal split.
 4. **Calendar Date Integrity**: `transactionDate` must be a valid `YYYY-MM-DD` string matching `^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`.
 5. **Descriptive Completeness**: At least one of `merchant` or `description` must be non-empty, within bounded lengths (`<= 120` and `<= 240`).
 6. **Allowlisted Enums & Keys**: `category` and `paymentMethod` must belong to fixed enums; no shadow/ghost fields are allowed (`hasOnly`); `lineItems` is bounded to `<= 50` entries.

@@ -193,6 +193,7 @@ export function ExpenseList({
                           <>
                             <span aria-hidden="true">·</span>
                             <span>
+                              {expense.splitCount ? `Shared by ${expense.splitCount} · ` : ''}
                               Your share of {formatSenToMYR(expense.totalPaidSen)}
                             </span>
                           </>

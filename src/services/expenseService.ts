@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteField,
   deleteDoc,
   doc,
   onSnapshot,
@@ -67,6 +68,7 @@ function mapDocToExpense(id: string, data: Record<string, unknown>): ExpenseReco
     totalPaidSen,
     personalAmountSen,
     isSplit: Boolean(data.isSplit),
+    splitCount: typeof data.splitCount === 'number' ? data.splitCount : undefined,
     lineItems,
     createdAtMs: toMillis(data.createdAt),
     updatedAtMs: toMillis(data.updatedAt),
@@ -118,6 +120,7 @@ export async function createExpense(
       totalPaidSen: payload.totalPaidSen,
       personalAmountSen: payload.personalAmountSen,
       isSplit: payload.isSplit,
+      ...(payload.isSplit ? { splitCount: payload.splitCount } : {}),
       lineItems: payload.lineItems,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -146,6 +149,7 @@ export async function updateExpense(
       totalPaidSen: payload.totalPaidSen,
       personalAmountSen: payload.personalAmountSen,
       isSplit: payload.isSplit,
+      splitCount: payload.isSplit ? payload.splitCount : deleteField(),
       lineItems: payload.lineItems,
       updatedAt: serverTimestamp(),
     });

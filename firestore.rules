@@ -77,6 +77,7 @@ service cloud.firestore {
           'totalPaidSen',
           'personalAmountSen',
           'isSplit',
+          'splitCount',
           'lineItems',
           'createdAt',
           'updatedAt'
@@ -103,6 +104,10 @@ service cloud.firestore {
         && data.personalAmountSen > 0
         && data.personalAmountSen <= data.totalPaidSen
         && data.isSplit is bool
+        && ((!data.isSplit && !data.keys().hasAny(['splitCount'])
+          && data.personalAmountSen == data.totalPaidSen)
+          || (data.isSplit && data.keys().hasAll(['splitCount'])
+          && data.splitCount is int && data.splitCount >= 2))
         && data.lineItems is list
         && data.lineItems.size() <= 50
         && (data.lineItems.size() == 0 || isValidLineItem(data.lineItems[0]))
@@ -135,6 +140,7 @@ service cloud.firestore {
           'totalPaidSen',
           'personalAmountSen',
           'isSplit',
+          'splitCount',
           'lineItems',
           'updatedAt'
         ]);

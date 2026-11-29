@@ -30,6 +30,20 @@ export function normalizePaymentMethod(val: string): PaymentMethod {
   return 'Unknown';
 }
 
+export function parseSplitCount(raw: string): number | null {
+  if (!/^[0-9]+$/.test(raw.trim())) return null;
+  const count = Number(raw.trim());
+  return Number.isSafeInteger(count) && count >= 2 ? count : null;
+}
+
+export function estimatePersonalShareSen(totalPaidRm: string, splitCount: string): number | null {
+  const totalSen = parseRinggitToSen(totalPaidRm);
+  const count = parseSplitCount(splitCount);
+  return totalSen !== null && totalSen > 0 && count !== null
+    ? Math.round(totalSen / count)
+    : null;
+}
+
 export function validateExpenseForm(
   values: ExpenseFormValues
 ):
@@ -43,6 +57,20 @@ export function validateExpenseForm(
 
   if (!merchant && !description) {
     errors.merchantOrDescription = 'Enter a merchant/recipient or a description.';
+  }
+  if (values.sourceKind === 'transfer') {
+    if (!merchant) errors.merchant = 'Enter the recipient shown on the transfer slip.';
+    if (!description) errors.description = 'Enter what this outgoing payment was for.';
+    const identifierPattern = /\b(?:account|acct|reference|ref\.?|transaction\s*(?:id|no))\b|\d(?:[\s-]?\d){5,}/i;
+    if (merchant && identifierPattern.test(merchant)) {
+      errors.merchant = 'Use the recipient name only. Omit account numbers and transfer references.';
+    }
+    if (description && identifierPattern.test(description)) {
+      errors.description = 'Describe the expense without account numbers or transfer references.';
+    }
+    if (values.lineItems.some((row) => row.description.trim() || row.quantity.trim() || row.unitPriceRm.trim())) {
+      errors.lineItems = 'Transfer slips do not use line items.';
+    }
   }
 
   if (!isValidCalendarDate(transactionDate)) {
@@ -58,8 +86,28 @@ export function validateExpenseForm(
     errors.totalPaidRm = 'Enter a positive total in RM (e.g. 8.50).';
   }
 
+  const splitCount = values.isSplit ? parseSplitCount(values.splitCount) : null;
+  const personalAmountSen = values.isSplit
+    ? parseRinggitToSen(values.personalAmountRm)
+    : totalPaidSen;
+  if (values.isSplit) {
+    if (splitCount === null) {
+      errors.splitCount = 'Enter a whole number of at least 2 people.';
+    }
+    if (personalAmountSen === null || personalAmountSen <= 0 ||
+        (totalPaidSen !== null && personalAmountSen > totalPaidSen)) {
+      errors.personalAmountRm = 'Enter a share above RM 0.00 and no greater than the receipt total.';
+    } else if (values.shareMode === 'estimate' &&
+        personalAmountSen !== estimatePersonalShareSen(values.totalPaidRm, values.splitCount)) {
+      errors.personalAmountRm = 'Review the updated equal-share estimate.';
+    }
+    if (!values.shareConfirmed) {
+      errors.shareConfirmed = 'Review and confirm your share before saving.';
+    }
+  }
+
   const normalizedLineItems: LineItem[] = [];
-  for (let i = 0; i < values.lineItems.length; i += 1) {
+  for (let i = 0; i < values.lineItems.length && values.sourceKind !== 'transfer'; i += 1) {
     const row = values.lineItems[i];
     const itemDesc = row.description.trim();
     const itemQtyRaw = row.quantity.trim();
@@ -75,13 +123,13 @@ export function validateExpenseForm(
       break;
     }
 
-    const quantity = itemQtyRaw === '' ? 1 : Number(itemQtyRaw);
+    const quantity = itemQtyRaw === '' ? NaN : Number(itemQtyRaw);
     if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 10000) {
-      errors.lineItems = `Line item #${i + 1} quantity must be greater than 0.`;
+      errors.lineItems = `Line item #${i + 1} needs a valid quantity greater than 0.`;
       break;
     }
 
-    const unitPriceSen = itemPriceRaw === '' ? 0 : parseRinggitToSen(itemPriceRaw);
+    const unitPriceSen = itemPriceRaw === '' ? null : parseRinggitToSen(itemPriceRaw);
     if (unitPriceSen === null || unitPriceSen < 0) {
       errors.lineItems = `Line item #${i + 1} unit price must be a valid RM amount.`;
       break;
@@ -98,7 +146,7 @@ export function validateExpenseForm(
     errors.lineItems = `You can add at most ${MAX_LINE_ITEMS} line items.`;
   }
 
-  if (Object.keys(errors).length > 0 || totalPaidSen === null || !isExpenseCategory(values.category)) {
+  if (Object.keys(errors).length > 0 || totalPaidSen === null || personalAmountSen === null || !isExpenseCategory(values.category)) {
     return { ok: false, errors };
   }
 
@@ -113,8 +161,9 @@ export function validateExpenseForm(
       category: values.category,
       paymentMethod,
       totalPaidSen,
-      personalAmountSen: totalPaidSen,
-      isSplit: false,
+      personalAmountSen,
+      isSplit: values.isSplit,
+      ...(values.isSplit && splitCount !== null ? { splitCount } : {}),
       lineItems: normalizedLineItems,
     },
   };

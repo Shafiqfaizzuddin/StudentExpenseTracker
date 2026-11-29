@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { MAX_RECEIPT_BYTES, receiptScanHandler } from './src/server/receiptScan';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,8 +19,23 @@ async function startServer() {
     res.json({
       ok: true,
       service: 'student-expense-tracker',
-      aiReady: Boolean(process.env.GEMINI_API_KEY),
+      scannerModel: process.env.OLLAMA_VISION_MODEL?.trim() || 'qwen2.5vl:3b',
     });
+  });
+
+  app.post(
+    '/api/receipts/scan',
+    express.raw({ type: () => true, limit: MAX_RECEIPT_BYTES }),
+    receiptScanHandler
+  );
+
+  app.use((error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path === '/api/receipts/scan' && error && typeof error === 'object' &&
+        'type' in error && error.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Receipt image must be 8 MB or smaller.' });
+      return;
+    }
+    next(error);
   });
 
   app.use('/api', (_req, res) => {

@@ -37,6 +37,7 @@ export interface ExpenseRecord {
   totalPaidSen: number;
   personalAmountSen: number;
   isSplit: boolean;
+  splitCount?: number;
   lineItems: LineItem[];
   createdAtMs: number;
   updatedAtMs: number;
@@ -49,12 +50,19 @@ export interface LineItemFormValue {
 }
 
 export interface ExpenseFormValues {
+  sourceKind: 'manual' | 'receipt' | 'transfer';
   merchant: string;
   transactionDate: string;
   description: string;
   category: ExpenseCategory | '';
   paymentMethod: PaymentMethod | '';
   totalPaidRm: string;
+  isSplit: boolean;
+  splitCount: string;
+  personalAmountRm: string;
+  shareMode: 'estimate' | 'manual';
+  shareConfirmed: boolean;
+  shareNeedsReview: boolean;
   lineItems: LineItemFormValue[];
 }
 
@@ -67,14 +75,20 @@ export interface NormalizedExpensePayload {
   totalPaidSen: number;
   personalAmountSen: number;
   isSplit: boolean;
+  splitCount?: number;
   lineItems: LineItem[];
 }
 
 export interface ExpenseValidationErrors {
+  merchant?: string;
+  description?: string;
   merchantOrDescription?: string;
   transactionDate?: string;
   category?: string;
   totalPaidRm?: string;
+  splitCount?: string;
+  personalAmountRm?: string;
+  shareConfirmed?: string;
   lineItems?: string;
 }
 
