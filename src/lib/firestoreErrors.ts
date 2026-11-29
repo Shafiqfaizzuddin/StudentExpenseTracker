@@ -71,7 +71,7 @@ export function isPermissionDeniedError(error: unknown): boolean {
 export function formatFriendlySaveError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   if (raw.includes('Missing or insufficient permissions') || raw.includes('permission-denied')) {
-    return 'Permission denied when saving to your expense ledger. Please sign out and sign back in with your verified Google account.';
+    return 'Firestore denied access to your expense ledger. Check that your email is verified and the project rules are up to date.';
   }
   if (raw.includes('offline') || raw.includes('unavailable') || raw.includes('network')) {
     return 'Unable to reach Cloud Firestore. Check your internet connection and try again.';

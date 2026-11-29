@@ -54,11 +54,13 @@ export function Dashboard({ user, onSignOut, signingOut }: DashboardProps) {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [receiptDraft, setReceiptDraft] = useState<ReceiptDraft | null>(null);
   const [receiptImageUrl, setReceiptImageUrl] = useState<string | null>(null);
+  const [receiptIsPdf, setReceiptIsPdf] = useState(false);
   const [scanModel, setScanModel] = useState<string | null>(null);
 
   const clearReceiptReview = () => {
     if (receiptImageUrl) URL.revokeObjectURL(receiptImageUrl);
     setReceiptImageUrl(null);
+    setReceiptIsPdf(false);
     setReceiptDraft(null);
     setScanModel(null);
   };
@@ -123,6 +125,7 @@ export function Dashboard({ user, onSignOut, signingOut }: DashboardProps) {
     clearReceiptReview();
     setReceiptDraft(draft);
     setReceiptImageUrl(file ? URL.createObjectURL(file) : null);
+    setReceiptIsPdf(Boolean(file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))));
     setScanModel(model);
     setExpenseToEdit(null);
     setScannerOpen(false);
@@ -272,6 +275,7 @@ export function Dashboard({ user, onSignOut, signingOut }: DashboardProps) {
         expenseToEdit={expenseToEdit}
         receiptDraft={receiptDraft}
         receiptImageUrl={receiptImageUrl}
+        receiptIsPdf={receiptIsPdf}
         scanModel={scanModel}
         onClose={() => { setFormOpen(false); clearReceiptReview(); }}
         onSubmit={handleSaveExpense}

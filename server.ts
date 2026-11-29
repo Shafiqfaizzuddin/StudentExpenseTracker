@@ -32,7 +32,7 @@ async function startServer() {
   app.use((error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (req.path === '/api/receipts/scan' && error && typeof error === 'object' &&
         'type' in error && error.type === 'entity.too.large') {
-      res.status(413).json({ error: 'Receipt image must be 8 MB or smaller.' });
+      res.status(413).json({ error: 'Receipt file must be 8 MB or smaller.' });
       return;
     }
     next(error);

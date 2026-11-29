@@ -19,6 +19,7 @@ interface ExpenseFormModalProps {
   expenseToEdit: ExpenseRecord | null;
   receiptDraft?: ReceiptDraft | null;
   receiptImageUrl?: string | null;
+  receiptIsPdf?: boolean;
   scanModel?: string | null;
   onClose: () => void;
   onSubmit: (payload: NormalizedExpensePayload, existingId?: string) => Promise<void>;
@@ -93,6 +94,7 @@ export function ExpenseFormModal({
   expenseToEdit,
   receiptDraft,
   receiptImageUrl,
+  receiptIsPdf,
   scanModel,
   onClose,
   onSubmit,
@@ -297,8 +299,12 @@ export function ExpenseFormModal({
 
         <div className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-hidden">
         {receiptImageUrl && (
-          <aside className="lg:w-2/5 shrink-0 max-h-48 lg:max-h-none lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-100 p-3">
-            <img src={receiptImageUrl} alt="Receipt being reviewed" className="w-full h-full lg:h-auto object-contain" />
+          <aside className="lg:w-2/5 shrink-0 max-h-72 lg:max-h-none lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-100 p-3">
+            {receiptIsPdf
+              ? <object data={receiptImageUrl} type="application/pdf" aria-label="PDF being reviewed" className="w-full h-64 lg:h-[70vh]">
+                  <a href={receiptImageUrl} target="_blank" rel="noreferrer">Open PDF to review</a>
+                </object>
+              : <img src={receiptImageUrl} alt="Receipt being reviewed" className="w-full h-full lg:h-auto object-contain" />}
           </aside>
         )}
         <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0">
@@ -306,7 +312,7 @@ export function ExpenseFormModal({
             {(receiptImageUrl || values.sourceKind === 'transfer') && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
                 <p className="font-semibold">{values.sourceKind === 'transfer' ? 'Check this outgoing transfer' : 'Check the receipt details before saving'}</p>
-                {scanModel && <p>Scanned with {scanModel}. The image stays on this screen only.</p>}
+                {scanModel && <p>Scanned with {scanModel}. The uploaded file stays on this screen only.</p>}
                 {receiptDraft?.reviewFields.length ? <p>Review: {receiptDraft.reviewFields.join(', ')}.</p> : null}
                 <p>{values.sourceKind === 'transfer'
                   ? 'Enter what the payment was for and select a category. Do not enter account numbers or transfer references. If RM 12.00 was already your own share, leave Split this receipt off.'

@@ -51,6 +51,48 @@ function formatSenToInputValue(sen) {
   return `${ringgit}.${String(remainderSen).padStart(2, "0")}`;
 }
 
+// src/server/pdfPages.ts
+import { createCanvas } from "@napi-rs/canvas";
+var MAX_PDF_PAGES = 4;
+var PdfReadError = class extends Error {
+};
+async function renderPdfPages(bytes) {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const loading = getDocument({
+    data: new Uint8Array(bytes),
+    useSystemFonts: true,
+    disableFontFace: true,
+    stopAtErrors: true,
+    verbosity: 0
+  });
+  try {
+    const pdf = await loading.promise;
+    if (pdf.numPages < 1 || pdf.numPages > MAX_PDF_PAGES) {
+      throw new PdfReadError(`PDF receipts must have 1 to ${MAX_PDF_PAGES} pages.`);
+    }
+    const images = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const unscaled = page.getViewport({ scale: 1 });
+      const scale = Math.min(3, 1800 / Math.max(unscaled.width, unscaled.height));
+      const viewport = page.getViewport({ scale });
+      const canvas = createCanvas(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)));
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvas, viewport }).promise;
+      images.push(canvas.toBuffer("image/png"));
+      page.cleanup();
+    }
+    return images;
+  } catch (error) {
+    if (error instanceof PdfReadError) throw error;
+    throw new PdfReadError("The PDF could not be read. Try a different PDF or enter it manually.");
+  } finally {
+    await loading.destroy();
+  }
+}
+
 // src/server/receiptScan.ts
 var MAX_RECEIPT_BYTES = 8 * 1024 * 1024;
 var REVIEW_FIELDS = ["Merchant", "Transaction date", "Final amount", "Payment method", "Line items"];
@@ -79,7 +121,7 @@ var receiptSchema = {
   },
   required: ["merchant", "transactionDate", "finalTotalMyr", "paymentMethod", "lineItems", "reviewFields"]
 };
-var receiptPrompt = `Read the shop receipt image and return only JSON matching the schema.
+var receiptPrompt = `Read the shop receipt image and return only JSON matching the schema. If multiple images are provided, they are PDF pages in order and belong to one receipt.
 merchant: printed shop name, or null if unreadable.
 transactionDate: printed date as YYYY-MM-DD only when unambiguous, otherwise null.
 finalTotalMyr: the printed FINAL amount paid as a decimal MYR string such as "48.00", or null. Do not use the subtotal or add up line items; taxes and discounts may change the final amount.
@@ -99,7 +141,7 @@ var transferSchema = {
   },
   required: ["recipient", "transactionDate", "amountMyr", "paymentMethod", "reviewFields"]
 };
-var transferPrompt = `Read this Maybank DuitNow transfer slip and return only JSON matching the schema.
+var transferPrompt = `Read this Maybank DuitNow transfer slip and return only JSON matching the schema. If multiple images are provided, they are PDF pages in order and belong to one slip.
 recipient: the displayed recipient name only, or null. Never include an account number, phone number, transfer reference, or transaction ID.
 transactionDate: the displayed transfer date as YYYY-MM-DD only if unambiguous, otherwise null.
 amountMyr: the displayed transferred amount as a decimal MYR string such as "12.00", or null. Do not infer the purpose or a group bill amount.
@@ -119,13 +161,17 @@ function isJpeg(bytes) {
   return bytes.length > 64 && bytes[0] === 255 && bytes[1] === 216 && bytes[bytes.length - 2] === 255 && bytes[bytes.length - 1] === 217;
 }
 function validateReceiptImage(bytes, mimeType) {
-  if (!["image/jpeg", "image/png"].includes(mimeType)) {
-    throw new ScanError(415, "Choose a JPEG or PNG image.");
+  if (!["image/jpeg", "image/png", "application/pdf"].includes(mimeType)) {
+    throw new ScanError(415, "Choose a JPEG, PNG, or PDF file.");
   }
   if (bytes.length === 0 || bytes.length > MAX_RECEIPT_BYTES) {
-    throw new ScanError(413, "Image must be between 1 byte and 8 MB.");
+    throw new ScanError(413, "File must be between 1 byte and 8 MB.");
   }
-  if (!(mimeType === "image/png" ? isPng(bytes) : isJpeg(bytes))) {
+  if (mimeType === "application/pdf") {
+    if (bytes.toString("ascii", 0, 5) !== "%PDF-") {
+      throw new ScanError(422, "The PDF could not be read. Try a different PDF or enter it manually.");
+    }
+  } else if (!(mimeType === "image/png" ? isPng(bytes) : isJpeg(bytes))) {
     throw new ScanError(422, "The image could not be read. Try a clear JPEG or PNG photo.");
   }
 }
@@ -224,6 +270,13 @@ function validateTransferDraft(raw) {
 }
 async function scanReceipt(bytes, mimeType, kind = "receipt") {
   validateReceiptImage(bytes, mimeType);
+  let images;
+  try {
+    images = mimeType === "application/pdf" ? await renderPdfPages(bytes) : [bytes];
+  } catch (error) {
+    if (error instanceof PdfReadError) throw new ScanError(422, error.message);
+    throw error;
+  }
   const model = process.env.OLLAMA_VISION_MODEL?.trim() || "qwen2.5vl:3b";
   const baseUrl = process.env.OLLAMA_BASE_URL?.trim() || "http://127.0.0.1:11434";
   const timeoutMs = Number(process.env.OLLAMA_SCAN_TIMEOUT_MS) || 12e4;
@@ -234,7 +287,7 @@ async function scanReceipt(bytes, mimeType, kind = "receipt") {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model,
-        messages: [{ role: "user", content: kind === "transfer" ? transferPrompt : receiptPrompt, images: [bytes.toString("base64")] }],
+        messages: [{ role: "user", content: kind === "transfer" ? transferPrompt : receiptPrompt, images: images.map((image) => image.toString("base64")) }],
         format: kind === "transfer" ? transferSchema : receiptSchema,
         stream: false,
         options: { temperature: 0, num_predict: 4096 }
@@ -243,7 +296,7 @@ async function scanReceipt(bytes, mimeType, kind = "receipt") {
     });
   } catch (error) {
     if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      throw new ScanError(504, "Receipt scanning timed out. Try again with a smaller image or a faster model.");
+      throw new ScanError(504, "Scanning timed out. Try again with a smaller file or a faster model.");
     }
     throw new ScanError(503, "Ollama is unavailable. Start Ollama and check OLLAMA_BASE_URL.");
   }
@@ -256,7 +309,7 @@ async function scanReceipt(bytes, mimeType, kind = "receipt") {
     output = JSON.parse(String(envelope.message?.content ?? ""));
   } catch (error) {
     if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      throw new ScanError(504, "Receipt scanning timed out. Try again with a smaller image or a faster model.");
+      throw new ScanError(504, "Scanning timed out. Try again with a smaller file or a faster model.");
     }
     throw new ScanError(502, "The scanner returned unreadable data. Try a clearer photo or enter it manually.");
   }
@@ -265,7 +318,7 @@ async function scanReceipt(bytes, mimeType, kind = "receipt") {
 async function receiptScanHandler(req, res) {
   try {
     const bytes = req.body;
-    if (!Buffer.isBuffer(bytes)) throw new ScanError(415, "Choose a JPEG or PNG image.");
+    if (!Buffer.isBuffer(bytes)) throw new ScanError(415, "Choose a JPEG, PNG, or PDF file.");
     const kind = req.query.kind === void 0 ? "receipt" : req.query.kind;
     if (kind !== "receipt" && kind !== "transfer") throw new ScanError(400, "Choose receipt or transfer slip scanning.");
     const result = await scanReceipt(bytes, req.headers["content-type"]?.split(";")[0] ?? "", kind);
@@ -298,7 +351,7 @@ async function startServer() {
   );
   app.use((error, req, res, next) => {
     if (req.path === "/api/receipts/scan" && error && typeof error === "object" && "type" in error && error.type === "entity.too.large") {
-      res.status(413).json({ error: "Receipt image must be 8 MB or smaller." });
+      res.status(413).json({ error: "Receipt file must be 8 MB or smaller." });
       return;
     }
     next(error);

@@ -15,6 +15,7 @@ export function ReceiptScannerModal({ onClose, onUseDraft, onManualEntry }: Rece
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const isPdf = file?.type === 'application/pdf' || file?.name.toLowerCase().endsWith('.pdf');
 
   useEffect(() => {
     if (!file) { setPreviewUrl(null); return; }
@@ -28,14 +29,14 @@ export function ReceiptScannerModal({ onClose, onUseDraft, onManualEntry }: Rece
   const chooseFile = (selected: File | null) => {
     setError(null);
     if (!selected) { setFile(null); return; }
-    if (!['image/jpeg', 'image/png'].includes(selected.type)) {
+    if (!['image/jpeg', 'image/png', 'application/pdf'].includes(selected.type) && !selected.name.toLowerCase().endsWith('.pdf')) {
       setFile(null);
-      setError('Choose a JPEG or PNG image.');
+      setError('Choose a JPEG, PNG, or PDF file.');
       return;
     }
     if (selected.size === 0 || selected.size > 8 * 1024 * 1024) {
       setFile(null);
-      setError('Image must be between 1 byte and 8 MB.');
+      setError('File must be between 1 byte and 8 MB.');
       return;
     }
     setFile(selected);
@@ -49,7 +50,7 @@ export function ReceiptScannerModal({ onClose, onUseDraft, onManualEntry }: Rece
     try {
       const response = await fetch(`/api/receipts/scan?kind=${kind}`, {
         method: 'POST',
-        headers: { 'Content-Type': file.type },
+        headers: { 'Content-Type': isPdf ? 'application/pdf' : file.type },
         body: file,
         signal: controller.current.signal,
       });
@@ -81,8 +82,8 @@ export function ReceiptScannerModal({ onClose, onUseDraft, onManualEntry }: Rece
         className="w-full sm:max-w-xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl max-h-[92vh] flex flex-col overflow-hidden">
         <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
           <div>
-            <h2 id="scanner-title" className="text-lg font-bold text-slate-900">Scan payment image</h2>
-            <p className="text-xs text-slate-500">Upload a clear JPEG or PNG, up to 8 MB.</p>
+            <h2 id="scanner-title" className="text-lg font-bold text-slate-900">Scan receipt or slip</h2>
+            <p className="text-xs text-slate-500">Upload a clear JPEG, PNG, or PDF, up to 8 MB.</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close scanner"
             className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer">
@@ -101,10 +102,14 @@ export function ReceiptScannerModal({ onClose, onUseDraft, onManualEntry }: Rece
             ))}
           </div>
           <label htmlFor="receipt-file" className="block text-xs font-semibold text-slate-700">{kind === 'transfer' ? 'Transfer slip image' : 'Receipt image'}</label>
-          <input id="receipt-file" type="file" accept="image/jpeg,image/png" disabled={scanning}
+          <input id="receipt-file" type="file" accept="image/jpeg,image/png,application/pdf,.pdf" disabled={scanning}
             onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
             className="block w-full text-sm text-slate-700 file:mr-4 file:rounded-lg file:border-0 file:bg-teal-50 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-teal-800" />
-          {previewUrl && <img src={previewUrl} alt={kind === 'transfer' ? 'Transfer slip preview' : 'Receipt preview'} className="max-h-80 w-full object-contain rounded-xl border border-slate-200 bg-slate-50" />}
+          {previewUrl && (isPdf
+            ? <object data={previewUrl} type="application/pdf" aria-label="PDF preview" className="h-80 w-full rounded-xl border border-slate-200 bg-slate-50">
+                <a href={previewUrl} target="_blank" rel="noreferrer">Open PDF preview</a>
+              </object>
+            : <img src={previewUrl} alt={kind === 'transfer' ? 'Transfer slip preview' : 'Receipt preview'} className="max-h-80 w-full object-contain rounded-xl border border-slate-200 bg-slate-50" />)}
           {scanning && <p role="status" className="flex items-center gap-2 text-sm text-teal-800">
             <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Scanning {kind === 'transfer' ? 'transfer slip' : 'receipt'} on this computer…
           </p>}

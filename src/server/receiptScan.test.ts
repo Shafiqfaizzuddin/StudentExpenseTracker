@@ -1,6 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PDFDocument } from '@napi-rs/canvas';
 import { MAX_RECEIPT_BYTES, ScanError, scanReceipt, validateModelDraft, validateReceiptImage, validateTransferDraft } from './receiptScan';
+import { renderPdfPages } from './pdfPages';
+
+function samplePdf(pageCount = 1): Buffer {
+  const pdf = new PDFDocument();
+  for (let page = 0; page < pageCount; page += 1) {
+    const context = pdf.beginPage(300, 500);
+    context.fillStyle = '#000000';
+    context.font = '18px Arial';
+    context.fillText('Campus Shop', 30, 45);
+    context.fillText('Final total RM 48.00', 30, 90);
+    pdf.endPage();
+  }
+  return pdf.close();
+}
+
+test('renders PDF receipt pages for the vision model', async () => {
+  const images = await renderPdfPages(samplePdf(2));
+  assert.equal(images.length, 2);
+  assert.equal(images[0].subarray(1, 4).toString('ascii'), 'PNG');
+  const originalFetch = globalThis.fetch;
+  let sentImageCount = 0;
+  globalThis.fetch = async (_url, options) => {
+    const request = JSON.parse(String(options?.body)) as { messages: Array<{ images: string[] }> };
+    sentImageCount = request.messages[0].images.length;
+    return Response.json({ message: { content: JSON.stringify({
+      merchant: 'Campus Shop', transactionDate: '2026-11-29', finalTotalMyr: '48.00',
+      paymentMethod: null, lineItems: [], reviewFields: [],
+    }) } });
+  };
+  try {
+    const result = await scanReceipt(samplePdf(2), 'application/pdf');
+    assert.equal(sentImageCount, 2);
+    assert.equal(result.draft.finalTotalMyr, '48.00');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('rejects damaged and overlong PDF receipts', async () => {
+  assert.throws(() => validateReceiptImage(Buffer.from('not a PDF'), 'application/pdf'),
+    (error: unknown) => error instanceof ScanError && error.status === 422);
+  await assert.rejects(scanReceipt(Buffer.from('%PDF-broken'), 'application/pdf'),
+    (error: unknown) => error instanceof ScanError && error.status === 422);
+  await assert.rejects(scanReceipt(samplePdf(5), 'application/pdf'),
+    (error: unknown) => error instanceof ScanError && error.status === 422 && /1 to 4 pages/.test(error.message));
+});
 
 test('validates extracted final total separately from item prices', () => {
   const draft = validateModelDraft({

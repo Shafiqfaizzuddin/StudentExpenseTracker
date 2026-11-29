@@ -71,15 +71,24 @@ try {
     totalPaidSen: 1200, personalAmountSen: 1200, isSplit: false, lineItems: [],
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
+  const splitRef = doc(dbA, 'users', createdA.user.uid, 'expenses', 'group-receipt-test');
+  await setDoc(splitRef, {
+    uid: createdA.user.uid,
+    merchant: 'Campus Cafe', description: 'Dinner split with friends',
+    transactionDate: '2026-11-29', category: 'Food', paymentMethod: 'Card',
+    totalPaidSen: 4800, personalAmountSen: 1200, isSplit: true, splitCount: 4,
+    lineItems: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  assert.equal((await getDoc(splitRef)).data()?.personalAmountSen, 1200);
   const own = await getDocs(query(collection(dbA, 'users', createdA.user.uid, 'expenses'), where('uid', '==', createdA.user.uid)));
-  assert.equal(own.size, 1);
+  assert.equal(own.size, 2);
   const bobOwn = await getDocs(query(collection(dbB, 'users', createdB.user.uid, 'expenses'), where('uid', '==', createdB.user.uid)));
   assert.equal(bobOwn.size, 0);
   await assert.rejects(getDoc(doc(dbB, 'users', createdA.user.uid, 'expenses', 'dinner-test')));
   await assert.rejects(setDoc(doc(dbB, 'users', createdA.user.uid, 'expenses', 'intrusion'), {
     uid: createdB.user.uid,
   }));
-  console.log('Own expense visible; other account read and write denied: PASS');
+  console.log('Unsplit and split expenses visible; other account read and write denied: PASS');
 } finally {
   await Promise.all([deleteApp(appA), deleteApp(appB)]);
 }
